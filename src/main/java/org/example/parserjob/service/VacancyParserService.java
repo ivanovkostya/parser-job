@@ -21,6 +21,7 @@ public class VacancyParserService {
 
     private final VacancyRepository repository;
     private final ExecutorService executor;
+    private final ParserMetrics metrics;
 
     // Используем RestTemplate
     private final RestTemplate restTemplate = new RestTemplate();
@@ -28,17 +29,26 @@ public class VacancyParserService {
 
     private final AtomicBoolean isParsing = new AtomicBoolean(false);
 
-    public VacancyParserService(VacancyRepository repository,
-                                @Qualifier("asyncExecutor") ExecutorService executor) {
+    public VacancyParserService(
+            VacancyRepository repository,
+            @Qualifier("asyncExecutor") ExecutorService executor,
+            ParserMetrics metrics) {
+
         this.repository = repository;
         this.executor = executor;
+        this.metrics = metrics;
     }
 
     public int parsePages(int pages) {
+
         if (!isParsing.compareAndSet(false, true)) {
             System.out.println("[parser] Парсинг уже выполняется, пропускаем запрос.");
+            metrics.busy();
             return 0;
         }
+
+        var timer = metrics.startTimer();
+        boolean success = false;
 
         try {
             List<CompletableFuture<List<Vacancy>>> futures = new ArrayList<>();
@@ -57,6 +67,8 @@ public class VacancyParserService {
                     .flatMap(List::stream)
                     .collect(Collectors.toList());
 
+            metrics.parsedVacancies(allFetched.size());
+
             // Убираем дубликаты внутри текущего запроса
             Map<String, Vacancy> uniqueMap = new LinkedHashMap<>();
             for (Vacancy v : allFetched) {
@@ -69,14 +81,19 @@ public class VacancyParserService {
                 try {
                     repository.saveAndFlush(v);
                     savedCount++;
+
+                    metrics.savedVacancy();
+
                 } catch (DataIntegrityViolationException e) {
                     System.out.println("[parser] Дубликат пропущен: " + v.getExternalId());
                 } catch (Exception e) {
                     System.err.println("[parser] Ошибка сохранения " + v.getExternalId() + ": " + e.getMessage());
                 }
             }
+            success = true;
             return savedCount;
         } finally {
+            metrics.finishParse(timer, success);
             isParsing.set(false);
         }
     }
