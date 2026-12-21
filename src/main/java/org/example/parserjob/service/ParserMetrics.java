@@ -39,9 +39,31 @@ public class ParserMetrics {
         String result = success ? "success" : "error";
 
         timer.stop(
-                registry.timer("parser.execution", "result", result)
+                Timer.builder("parser.execution")
+                        .description("Полное время запуска парсера")
+                        .tag("result", result)
+                        .publishPercentiles(0.5, 0.95, 0.99)
+                        .publishPercentileHistogram()
+                        .register(registry)
         );
 
         registry.counter("parser.runs", "result", result).increment();
+    }
+
+    // время одной страницы
+    public Timer.Sample startPageTimer() {
+        return Timer.start(registry);
+    }
+
+    public void finishPage(Timer.Sample sample, int page, boolean ok) {
+        sample.stop(
+                Timer.builder("parser.page.duration")
+                        .description("Время парсинга одной страницы")
+                        .tag("page", String.valueOf(page))
+                        .tag("result", ok ? "success" : "error")
+                        .publishPercentiles(0.5, 0.95)
+                        .publishPercentileHistogram()
+                        .register(registry)
+        );
     }
 }

@@ -51,12 +51,13 @@ public class VacancyParserService {
         boolean success = false;
 
         try {
+            AtomicBoolean hadError = new AtomicBoolean(false);
             List<CompletableFuture<List<Vacancy>>> futures = new ArrayList<>();
             for (int p = 1; p <= pages; p++) {
                 final int page = p;
-                // Обработка исключений
                 futures.add(CompletableFuture.supplyAsync(() -> parsePage(page), executor)
                         .exceptionally(ex -> {
+                            hadError.set(true);
                             System.err.println("[parser] Ошибка загрузки страницы " + page + ": " + ex.getMessage());
                             return List.of();
                         }));
@@ -90,7 +91,7 @@ public class VacancyParserService {
                     System.err.println("[parser] Ошибка сохранения " + v.getExternalId() + ": " + e.getMessage());
                 }
             }
-            success = true;
+            success = !hadError.get();
             return savedCount;
         } finally {
             metrics.finishParse(timer, success);
@@ -99,24 +100,27 @@ public class VacancyParserService {
     }
 
     private List<Vacancy> parsePage(int page) {
+        var sample = metrics.startPageTimer();
+        boolean ok = false;
         try {
             String url = BASE + "?page=" + page + "&per_page=25";
-
-            // Используем RestTemplate
             String jsonResponse = restTemplate.getForObject(url, String.class);
-
             if (jsonResponse == null) return List.of();
 
             HabrResponse r = mapper.readValue(jsonResponse, HabrResponse.class);
             if (r == null || r.list == null) return List.of();
 
-            return r.list.stream()
+            List<Vacancy> result = r.list.stream()
                     .map(this::toVacancy)
                     .filter(Objects::nonNull)
                     .collect(Collectors.toList());
+            ok = true;
+            return result;
         } catch (Exception e) {
             System.err.println("[parser] Исключение при загрузке страницы " + page + ": " + e.getMessage());
-            return List.of();
+            throw new RuntimeException("page " + page + " failed", e);
+        } finally {
+            metrics.finishPage(sample, page, ok);
         }
     }
 

@@ -10,7 +10,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class AsyncExecutorConfig {
 
     @Bean(name = "asyncExecutor", destroyMethod = "shutdown")
-    public ExecutorService asyncExecutor() {
+    public ThreadPoolExecutor asyncExecutor() {
         AtomicInteger counter = new AtomicInteger(1);
 
         return new ThreadPoolExecutor(
