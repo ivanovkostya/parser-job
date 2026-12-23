@@ -1,4 +1,5 @@
 package org.example.parserjob.service;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import tools.jackson.databind.ObjectMapper;
@@ -24,7 +25,15 @@ public class VacancyParserService {
     private final ParserMetrics metrics;
 
     // Используем RestTemplate
-    private final RestTemplate restTemplate = new RestTemplate();
+    private final RestTemplate restTemplate = createRestTemplate();
+
+    private static RestTemplate createRestTemplate() {
+        var factory = new org.springframework.http.client.SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(5000);
+        factory.setReadTimeout(10000);
+        return new RestTemplate(factory);
+    }
+
     private final ObjectMapper mapper = new ObjectMapper();
 
     private final AtomicBoolean isParsing = new AtomicBoolean(false);
@@ -77,22 +86,16 @@ public class VacancyParserService {
             }
             List<Vacancy> toSave = new ArrayList<>(uniqueMap.values());
 
-            int savedCount = 0;
-            for (Vacancy v : toSave) {
-                try {
-                    repository.saveAndFlush(v);
-                    savedCount++;
+            // Убираем уже существующие в БД
+            List<Vacancy> newOnes = toSave.stream()
+                    .filter(v -> !repository.existsByExternalId(v.getExternalId()))
+                    .toList();
 
-                    metrics.savedVacancy();
+            repository.saveAll(newOnes);
+            newOnes.forEach(v -> metrics.savedVacancy());
 
-                } catch (DataIntegrityViolationException e) {
-                    System.out.println("[parser] Дубликат пропущен: " + v.getExternalId());
-                } catch (Exception e) {
-                    System.err.println("[parser] Ошибка сохранения " + v.getExternalId() + ": " + e.getMessage());
-                }
-            }
             success = !hadError.get();
-            return savedCount;
+            return newOnes.size();
         } finally {
             metrics.finishParse(timer, success);
             isParsing.set(false);

@@ -46,10 +46,10 @@ public class VacancyController {
             default -> Comparator.comparing(Vacancy::getPostedDate).reversed();
         };
 
-        List<Vacancy> filtered = repository.findAll().parallelStream()
+        List<Vacancy> filtered = repository.findAll().stream()
                 .filter(v -> city == null || city.isBlank() || city.equalsIgnoreCase(v.getCity()))
                 .sorted(cmp)
-                .collect(Collectors.toList());
+                .toList();
 
         // Защита от переполнения int
         int from = (int) Math.min((long) page * size, filtered.size());
