@@ -24,8 +24,9 @@ public class Vacancy {
     private String city;
     private String salary;
     private String requirements;
+    @Column(name = "posted_date")
     private String postedDate;
-
+    
     public Vacancy() {}
 
     public Vacancy(String externalId, String name, String company, String city,
