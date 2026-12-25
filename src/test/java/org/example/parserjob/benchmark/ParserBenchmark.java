@@ -15,7 +15,7 @@ import java.util.stream.Collectors;
 @State(Scope.Thread)
 @Warmup(iterations = 3, time = 1)
 @Measurement(iterations = 5, time = 1)
-@Fork(1)
+@Fork(2)
 public class ParserBenchmark {
 
     private List<RawVacancy> raw;
@@ -120,7 +120,7 @@ public class ParserBenchmark {
     public static void main(String[] args) throws Exception {
         Options opt = new OptionsBuilder()
                 .include(ParserBenchmark.class.getSimpleName())
-                .forks(0)
+                .forks(2)
                 .build();
         new Runner(opt).run();
     }

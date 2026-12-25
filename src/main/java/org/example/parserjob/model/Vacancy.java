@@ -7,7 +7,7 @@ import jakarta.persistence.*;
         uniqueConstraints = @UniqueConstraint(columnNames = "external_id"),
         indexes = {
                 @Index(name = "idx_vacancy_city", columnList = "city"),
-                @Index(name = "idx_vacancy_posted_date", columnList = "postedDate"),
+                @Index(name = "idx_vacancy_posted_date", columnList = "posted_date"),
                 @Index(name = "idx_vacancy_name", columnList = "name")
         })
 public class Vacancy {

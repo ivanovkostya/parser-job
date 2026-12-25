@@ -24,9 +24,11 @@ public class ParserMetrics {
         registry.counter("parser.vacancies.parsed").increment(count);
     }
 
-    // Количество успешно сохранённых вакансий
-    public void savedVacancy() {
-        registry.counter("parser.vacancies.saved").increment();
+    // Количество вакансий, сохранение которых завершилось успешным commit.
+    public void savedVacancies(int count) {
+        if (count > 0) {
+            registry.counter("parser.vacancies.saved").increment(count);
+        }
     }
 
     // Парсер не запустился, потому что другой запуск уже выполняется
