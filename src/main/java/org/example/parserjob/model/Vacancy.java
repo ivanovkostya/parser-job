@@ -4,7 +4,12 @@ import jakarta.persistence.*;
 
 @Entity
 @Table(name = "vacancies",
-        uniqueConstraints = @UniqueConstraint(columnNames = "external_id"))
+        uniqueConstraints = @UniqueConstraint(columnNames = "external_id"),
+        indexes = {
+                @Index(name = "idx_vacancy_city", columnList = "city"),
+                @Index(name = "idx_vacancy_posted_date", columnList = "postedDate"),
+                @Index(name = "idx_vacancy_name", columnList = "name")
+        })
 public class Vacancy {
 
     @Id
@@ -19,8 +24,9 @@ public class Vacancy {
     private String city;
     private String salary;
     private String requirements;
+    @Column(name = "posted_date")
     private String postedDate;
-
+    
     public Vacancy() {}
 
     public Vacancy(String externalId, String name, String company, String city,

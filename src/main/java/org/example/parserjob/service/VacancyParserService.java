@@ -1,13 +1,16 @@
 package org.example.parserjob.service;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
-import tools.jackson.databind.ObjectMapper;
+import io.micrometer.context.ContextSnapshot;
+import io.micrometer.observation.Observation;
+import io.micrometer.observation.ObservationRegistry;
 import org.example.parserjob.model.Vacancy;
 import org.example.parserjob.repository.VacancyRepository;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
+import tools.jackson.databind.ObjectMapper;
 
 import java.util.*;
 import java.util.concurrent.*;
@@ -21,32 +24,66 @@ public class VacancyParserService {
 
     private final VacancyRepository repository;
     private final ExecutorService executor;
+    private final ParserMetrics metrics;
+    private final ObservationRegistry observationRegistry;
+    private final VacancyStorageService storageService;
 
-    // Используем RestTemplate
-    private final RestTemplate restTemplate = new RestTemplate();
+    private final RestTemplate restTemplate = createRestTemplate();
     private final ObjectMapper mapper = new ObjectMapper();
 
     private final AtomicBoolean isParsing = new AtomicBoolean(false);
 
-    public VacancyParserService(VacancyRepository repository,
-                                @Qualifier("asyncExecutor") ExecutorService executor) {
+    public VacancyParserService(
+            VacancyRepository repository,
+            @Qualifier("asyncExecutor") ExecutorService executor,
+            ParserMetrics metrics,
+            ObservationRegistry observationRegistry,
+            VacancyStorageService storageService) {
+
         this.repository = repository;
         this.executor = executor;
+        this.metrics = metrics;
+        this.observationRegistry = observationRegistry;
+        this.storageService = storageService;
+    }
+
+    private static RestTemplate createRestTemplate() {
+        var factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(5000);
+        factory.setReadTimeout(10000);
+        return new RestTemplate(factory);
     }
 
     public int parsePages(int pages) {
+
         if (!isParsing.compareAndSet(false, true)) {
             System.out.println("[parser] Парсинг уже выполняется, пропускаем запрос.");
+            metrics.busy();
             return 0;
         }
 
+        var timer = metrics.startTimer();
+        boolean success = false;
+
         try {
+            AtomicBoolean hadError = new AtomicBoolean(false);
             List<CompletableFuture<List<Vacancy>>> futures = new ArrayList<>();
+
+            ContextSnapshot snapshot = ContextSnapshot.captureAll();
+
             for (int p = 1; p <= pages; p++) {
                 final int page = p;
-                // Обработка исключений
-                futures.add(CompletableFuture.supplyAsync(() -> parsePage(page), executor)
+                Callable<List<Vacancy>> callable = () -> parsePage(page);
+                Callable<List<Vacancy>> wrapped = snapshot.wrap(callable);
+                futures.add(CompletableFuture.supplyAsync(() -> {
+                            try {
+                                return wrapped.call();
+                            } catch (Exception e) {
+                                throw new CompletionException(e);
+                            }
+                        }, executor)
                         .exceptionally(ex -> {
+                            hadError.set(true);
                             System.err.println("[parser] Ошибка загрузки страницы " + page + ": " + ex.getMessage());
                             return List.of();
                         }));
@@ -57,49 +94,60 @@ public class VacancyParserService {
                     .flatMap(List::stream)
                     .collect(Collectors.toList());
 
-            // Убираем дубликаты внутри текущего запроса
+            metrics.parsedVacancies(allFetched.size());
+
             Map<String, Vacancy> uniqueMap = new LinkedHashMap<>();
             for (Vacancy v : allFetched) {
                 uniqueMap.put(v.getExternalId(), v);
             }
             List<Vacancy> toSave = new ArrayList<>(uniqueMap.values());
 
-            int savedCount = 0;
-            for (Vacancy v : toSave) {
-                try {
-                    repository.saveAndFlush(v);
-                    savedCount++;
-                } catch (DataIntegrityViolationException e) {
-                    System.out.println("[parser] Дубликат пропущен: " + v.getExternalId());
-                } catch (Exception e) {
-                    System.err.println("[parser] Ошибка сохранения " + v.getExternalId() + ": " + e.getMessage());
-                }
-            }
-            return savedCount;
+            int saved = storageService.saveBatch(toSave);
+
+            success = !hadError.get();
+            return saved;
         } finally {
+            metrics.finishParse(timer, success);
             isParsing.set(false);
         }
     }
 
     private List<Vacancy> parsePage(int page) {
+        return Observation.createNotStarted("parser.page", observationRegistry)
+                .lowCardinalityKeyValue("page", String.valueOf(page))
+                .observe(() -> doParsePage(page));
+    }
+
+    private List<Vacancy> doParsePage(int page) {
+        var sample = metrics.startPageTimer();
+        boolean ok = false;
         try {
             String url = BASE + "?page=" + page + "&per_page=25";
-
-            // Используем RestTemplate
             String jsonResponse = restTemplate.getForObject(url, String.class);
-
             if (jsonResponse == null) return List.of();
 
-            HabrResponse r = mapper.readValue(jsonResponse, HabrResponse.class);
+            HabrResponse r = Observation.createNotStarted("parser.parseJson", observationRegistry)
+                    .observe(() -> {
+                        try {
+                            return mapper.readValue(jsonResponse, HabrResponse.class);
+                        } catch (Exception e) {
+                            throw new RuntimeException(e);
+                        }
+                    });
+
             if (r == null || r.list == null) return List.of();
 
-            return r.list.stream()
+            List<Vacancy> result = r.list.stream()
                     .map(this::toVacancy)
                     .filter(Objects::nonNull)
                     .collect(Collectors.toList());
+            ok = true;
+            return result;
         } catch (Exception e) {
             System.err.println("[parser] Исключение при загрузке страницы " + page + ": " + e.getMessage());
-            return List.of();
+            throw new RuntimeException("page " + page + " failed", e);
+        } finally {
+            metrics.finishPage(sample, page, ok);
         }
     }
 

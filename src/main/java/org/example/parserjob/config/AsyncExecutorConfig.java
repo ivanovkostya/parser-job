@@ -10,13 +10,13 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class AsyncExecutorConfig {
 
     @Bean(name = "asyncExecutor", destroyMethod = "shutdown")
-    public ExecutorService asyncExecutor() {
+    public ThreadPoolExecutor asyncExecutor() {
         AtomicInteger counter = new AtomicInteger(1);
 
         return new ThreadPoolExecutor(
-                4, 8,
+                8, 16,
                 60L, TimeUnit.SECONDS,
-                new LinkedBlockingQueue<>(100),
+                new LinkedBlockingQueue<>(200),
                 r -> {
                     Thread t = new Thread(r, "async-worker-" + counter.getAndIncrement());
                     t.setDaemon(true);

@@ -3,12 +3,15 @@ package org.example.parserjob.controller;
 import org.example.parserjob.model.Vacancy;
 import org.example.parserjob.repository.VacancyRepository;
 import org.example.parserjob.service.VacancyParserService;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.util.*;
-import java.util.stream.Collectors;
+import java.util.Map;
 
 @RestController
 public class VacancyController {
@@ -33,33 +36,29 @@ public class VacancyController {
             @RequestParam(required = false) String city,
             @RequestParam(defaultValue = "postedDate") String sort) {
 
-        // Валидация параметров пагинации
         if (page < 0 || size < 1 || size > 100) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST, "Некорректные параметры пагинации");
         }
 
-        Comparator<Vacancy> cmp = switch (sort) {
-            case "name" -> Comparator.comparing(Vacancy::getName);
-            case "company" -> Comparator.comparing(Vacancy::getCompany);
-            case "city" -> Comparator.comparing(Vacancy::getCity);
-            default -> Comparator.comparing(Vacancy::getPostedDate).reversed();
+        Sort sortSpec = switch (sort) {
+            case "name" -> Sort.by(Sort.Direction.ASC, "name");
+            case "company" -> Sort.by(Sort.Direction.ASC, "company");
+            case "city" -> Sort.by(Sort.Direction.ASC, "city");
+            default -> Sort.by(Sort.Direction.DESC, "postedDate");
         };
 
-        List<Vacancy> filtered = repository.findAll().parallelStream()
-                .filter(v -> city == null || city.isBlank() || city.equalsIgnoreCase(v.getCity()))
-                .sorted(cmp)
-                .collect(Collectors.toList());
+        Pageable pageable = PageRequest.of(page, size, sortSpec);
 
-        // Защита от переполнения int
-        int from = (int) Math.min((long) page * size, filtered.size());
-        int to = (int) Math.min((long) from + size, filtered.size());
+        Page<Vacancy> result = (city == null || city.isBlank())
+                ? repository.findAll(pageable)
+                : repository.findByCityContainingIgnoreCase(city, pageable);
 
         return Map.of(
-                "total", filtered.size(),
+                "total", result.getTotalElements(),
                 "page", page,
                 "size", size,
-                "content", filtered.subList(from, to)
+                "content", result.getContent()
         );
     }
 }
