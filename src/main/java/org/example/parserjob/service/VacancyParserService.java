@@ -5,7 +5,6 @@ import io.micrometer.context.ContextSnapshot;
 import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationRegistry;
 import org.example.parserjob.model.Vacancy;
-import org.example.parserjob.repository.VacancyRepository;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
@@ -22,7 +21,6 @@ public class VacancyParserService {
 
     private static final String BASE = "https://career.habr.com/api/frontend/vacancies";
 
-    private final VacancyRepository repository;
     private final ExecutorService executor;
     private final ParserMetrics metrics;
     private final ObservationRegistry observationRegistry;
@@ -34,13 +32,11 @@ public class VacancyParserService {
     private final AtomicBoolean isParsing = new AtomicBoolean(false);
 
     public VacancyParserService(
-            VacancyRepository repository,
             @Qualifier("asyncExecutor") ExecutorService executor,
             ParserMetrics metrics,
             ObservationRegistry observationRegistry,
             VacancyStorageService storageService) {
 
-        this.repository = repository;
         this.executor = executor;
         this.metrics = metrics;
         this.observationRegistry = observationRegistry;
@@ -55,6 +51,9 @@ public class VacancyParserService {
     }
 
     public int parsePages(int pages) {
+        if (pages < 1 || pages > 20) {
+            throw new IllegalArgumentException("Количество страниц должно быть от 1 до 20");
+        }
 
         if (!isParsing.compareAndSet(false, true)) {
             System.out.println("[parser] Парсинг уже выполняется, пропускаем запрос.");
@@ -123,8 +122,12 @@ public class VacancyParserService {
         boolean ok = false;
         try {
             String url = BASE + "?page=" + page + "&per_page=25";
-            String jsonResponse = restTemplate.getForObject(url, String.class);
-            if (jsonResponse == null) return List.of();
+            String jsonResponse = Observation.createNotStarted("parser.fetch", observationRegistry)
+                    .observe(() -> restTemplate.getForObject(url, String.class));
+            if (jsonResponse == null) {
+                ok = true;
+                return List.of();
+            }
 
             HabrResponse r = Observation.createNotStarted("parser.parseJson", observationRegistry)
                     .observe(() -> {
@@ -135,7 +138,10 @@ public class VacancyParserService {
                         }
                     });
 
-            if (r == null || r.list == null) return List.of();
+            if (r == null || r.list == null) {
+                ok = true;
+                return List.of();
+            }
 
             List<Vacancy> result = r.list.stream()
                     .map(this::toVacancy)

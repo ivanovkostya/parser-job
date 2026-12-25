@@ -26,6 +26,12 @@ public class VacancyController {
 
     @GetMapping("/parse")
     public Map<String, Object> parse(@RequestParam(defaultValue = "3") int pages) {
+        if (pages < 1 || pages > 20) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Количество страниц должно быть от 1 до 20"
+            );
+        }
         return Map.of("pages", pages, "saved", parser.parsePages(pages));
     }
 
